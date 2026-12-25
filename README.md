@@ -1,17 +1,18 @@
 # Passepartout
 
-Windows-App, die fertige Fotos automatisch optimiert und rahmt. Fotos ins Fenster ziehen, Ergebnis anschauen, speichern.
+Windows-App, die aus fertigen Fotos automatisch den besten Ausschnitt wählt und ihn optimiert. Fotos ins Fenster ziehen, Ergebnis anschauen, speichern.
 
-![Passepartout mit gerahmtem Foto](docs/screenshot.png)
+![Passepartout mit automatisch gewähltem Ausschnitt](docs/screenshot.png)
 
 ## Funktionen
 
-- **Automatische Optimierung:** Tonwerte, Belichtung, Kontrast, Weissabgleich, Farben und Schärfe werden pro Foto gemessen und dezent angepasst. Die Stärke ist einstellbar.
-- **Automatischer Rahmen:** Die App wählt anhand von Helligkeit und Farben einen passenden Stil.
-- **Neun Stile zur Wahl:** Galerie, Holz, Weiss, Schwarz, Farbton, Sofortbild, Verlauf, Unschärfe und ohne Rahmen.
-- **Formate:** Original, 1:1, 4:5, 9:16, 3:2 und 16:9. Das Foto wird nie beschnitten.
+- **Automatischer Ausschnitt:** Die App sucht Gesichter und das auffälligste Motiv, entfernt leere Fläche und platziert das Motiv mittig oder auf einer Drittellinie.
+- **Varianten:** Neben dem besten Ausschnitt gibt es bis zu vier weitere Vorschläge und das ganze Foto. Mit „Bildnähe“ wird weiter oder enger geschnitten.
+- **Formate:** Automatisch, Original, 1:1, 4:5, 9:16, 3:2 und 16:9.
+- **Automatische Optimierung:** Tonwerte, Belichtung, Kontrast, Weissabgleich, Farben und Schärfe werden am Ausschnitt gemessen und dezent angepasst. Die Stärke ist einstellbar.
 - **Viele Fotos auf einmal:** Mehrere Dateien oder ganze Ordner hineinziehen und zusammen speichern.
-- **Eingabe:** JPG, PNG, HEIC, WebP, TIFF und BMP. **Ausgabe:** JPG oder PNG in voller Auflösung.
+- **Bilderrahmen auf Wunsch:** Galerie, Holz, Sofortbild und weitere, standardmässig aus.
+- **Eingabe:** JPG, PNG, HEIC, WebP, TIFF und BMP. **Ausgabe:** JPG oder PNG in der vollen Auflösung des Ausschnitts.
 
 Alles läuft lokal, es werden keine Fotos hochgeladen. Die Originale bleiben unverändert. Gespeicherte Bilder enthalten keine Metadaten wie Standort oder Kameradaten.
 
@@ -45,9 +46,10 @@ python -m pytest
 
 | Datei | Aufgabe |
 | --- | --- |
+| `passepartout/ausschnitt.py` | Motiverkennung und Ausschnitte |
 | `passepartout/bild.py` | Laden, Analyse, Optimierung |
-| `passepartout/rahmen.py` | Rahmenstile und Formate |
+| `passepartout/rahmen.py` | Bilderrahmen, gesamter Ablauf |
 | `passepartout/export.py` | Speichern |
 | `passepartout/app.py` | Oberfläche |
 
-Beispielfotos im Screenshot: „Coffee“ und „Chelsea“ aus scikit-image (CC0).
+Beispielfotos im Screenshot (von der App bearbeitet): Blume von [vultilion](https://www.flickr.com/photos/vultilion/6056698931/), [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/), aus scikit-learn; „Coffee“ und „Chelsea“ aus scikit-image (CC0).

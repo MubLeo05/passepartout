@@ -12,15 +12,16 @@ from PySide6.QtCore import QObject, QSettings, QSize, Qt, QTimer, QUrl, Signal, 
 from PySide6.QtGui import (
     QDesktopServices, QIcon, QImage, QKeySequence, QPainter, QPixmap, QShortcut)
 from PySide6.QtWidgets import (
-    QApplication, QButtonGroup, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QListWidget,
-    QListWidgetItem, QMainWindow, QMessageBox, QProgressBar, QPushButton, QScrollArea, QSizePolicy,
-    QSlider, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
+    QApplication, QButtonGroup, QComboBox, QFileDialog, QFrame, QGridLayout,
+    QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QProgressBar,
+    QPushButton, QScrollArea, QSizePolicy, QSlider, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
-from .bild import ENDUNGEN, Analyse, analysiere, lade
+from .ausschnitt import FORMATE, Motiv, finde_motiv, schneide
+from .bild import ENDUNGEN, lade
 from .export import exportiere, freier_pfad
-from .rahmen import FORMATE, STILE, Einstellungen, verarbeite, waehle_stil
+from .rahmen import GANZES_FOTO, STILE, Einstellungen, verarbeite, waehle_ausschnitt
 
-VORSCHAU, KACHEL = 1400, 260
+VORSCHAU, KACHEL = 2200, 480
 
 STYLE = """
 * { font-family: "Segoe UI"; font-size: 13px; color: #e9e6e1; }
@@ -44,6 +45,10 @@ QPushButton:disabled { color: #77736c; background: #2b2a28; }
 QListWidget { background: #252422; border: none; outline: none; }
 QListWidget::item { border-radius: 6px; padding: 5px; margin: 2px 6px; color: #c9c4bb; }
 QListWidget::item:selected { background: #46402f; color: #fff; }
+QComboBox { background: #35332f; border: 1px solid #45423d; border-radius: 6px;
+    padding: 7px 12px; }
+QComboBox:focus { border-color: #e3a857; }
+QComboBox QAbstractItemView { background: #2b2a28; selection-background-color: #46402f; }
 QSlider::groove:horizontal { height: 4px; background: #45423d; border-radius: 2px; }
 QSlider::sub-page:horizontal { background: #e3a857; border-radius: 2px; }
 QSlider::handle:horizontal { width: 16px; height: 16px; margin: -6px 0; border-radius: 8px;
@@ -68,7 +73,7 @@ class Foto:
     nr: int
     ein: Einstellungen = field(default_factory=Einstellungen)
     bild: Image.Image | None = None
-    analyse: Analyse | None = None
+    motiv: Motiv | None = None
 
 
 class Arbeiter(QObject):
@@ -159,7 +164,7 @@ class Fenster(QMainWindow):
         v = QVBoxLayout(w)
         v.addStretch()
         for text, name in (("Fotos hier hineinziehen", "titel"),
-                           ("Sie werden automatisch optimiert und gerahmt.", "leise")):
+                           ("Die App wählt den besten Ausschnitt und optimiert ihn.", "leise")):
             label = QLabel(text, objectName=name, alignment=Qt.AlignmentFlag.AlignCenter)
             v.addWidget(label)
         v.addSpacing(18)
@@ -217,41 +222,59 @@ class Fenster(QMainWindow):
         v = QVBoxLayout(regler)
         v.setContentsMargins(16, 14, 16, 4)
         v.setSpacing(8)
-        v.addWidget(QLabel("Rahmen", objectName="gruppe"))
-        self.stile = QButtonGroup(self)
-        self.stilknopf: dict[str, QToolButton] = {}
+        v.addWidget(QLabel("Ausschnitt", objectName="gruppe"))
+        self.kacheln = QButtonGroup(self)
+        self.kachel: dict[int, QToolButton] = {}
         raster = QGridLayout()
         raster.setSpacing(6)
-        for i, (key, name) in enumerate(STILE.items()):
+        for i, nr in enumerate((0, 1, 2, 3, 4, GANZES_FOTO)):
+            name = {0: "Bester", GANZES_FOTO: "Ganzes Foto"}.get(nr, f"Variante {nr}")
             k = QToolButton(text=name, checkable=True)
             k.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
-            k.setIconSize(QSize(72, 54))
-            k.setStyleSheet("font-size: 12px; padding: 4px 1px;")
+            k.setIconSize(QSize(76, 68))
+            k.setStyleSheet("font-size: 12px; padding: 5px 1px;")
             k.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-            k.clicked.connect(lambda _, s=key: self._aendere(stil=s))
-            self.stile.addButton(k)
-            self.stilknopf[key] = k
+            k.clicked.connect(lambda _, n=nr: self._waehle_ausschnitt(n))
+            self.kacheln.addButton(k)
+            self.kachel[nr] = k
             raster.addWidget(k, i // 3, i % 3)
         v.addLayout(raster)
+        self.naehe = self._regler(v, "Bildnähe", "naehe")
 
         v.addSpacing(4)
         v.addWidget(QLabel("Format", objectName="gruppe"))
         self.formate = QButtonGroup(self)
         self.formatknopf: dict[str, QToolButton] = {}
-        raster = QGridLayout()
-        raster.setSpacing(6)
-        for i, name in enumerate(FORMATE):
-            k = QToolButton(text=name, checkable=True)
-            k.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-            k.clicked.connect(lambda _, f=name: self._aendere(format=f))
-            self.formate.addButton(k)
-            self.formatknopf[name] = k
-            raster.addWidget(k, i // 3, i % 3)
-        v.addLayout(raster)
+        namen = list(FORMATE)
+        for gruppe in (namen[:2], namen[2:]):
+            zeile = QHBoxLayout()
+            zeile.setSpacing(6)
+            for name in gruppe:
+                k = QToolButton(text=name, checkable=True)
+                k.setStyleSheet("padding: 7px 4px;")
+                k.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+                k.clicked.connect(lambda _, f=name: self._waehle_format(f))
+                self.formate.addButton(k)
+                self.formatknopf[name] = k
+                zeile.addWidget(k)
+            v.addLayout(zeile)
 
         v.addSpacing(4)
         self.staerke = self._regler(v, "Optimierung", "staerke")
-        self.breite = self._regler(v, "Rahmenbreite", "breite")
+        v.addSpacing(4)
+        v.addWidget(QLabel("Bilderrahmen", objectName="gruppe"))
+        self.stil = QComboBox(accessibleName="Bilderrahmen")
+        for key, name in STILE.items():
+            self.stil.addItem(name, key)
+        self.stil.currentIndexChanged.connect(
+            lambda _: self._aendere(stil=self.stil.currentData()))
+        v.addWidget(self.stil)
+        self.rahmenbreite = QWidget()
+        unter = QVBoxLayout(self.rahmenbreite)
+        unter.setContentsMargins(0, 0, 0, 0)
+        self.breite = self._regler(unter, "Rahmenbreite", "breite")
+        v.addWidget(self.rahmenbreite)
+        v.addSpacing(4)
         self.alle = QPushButton("Einstellungen für alle übernehmen")
         self.alle.clicked.connect(self._fuer_alle)
         v.addWidget(self.alle)
@@ -337,7 +360,7 @@ class Fenster(QMainWindow):
         bild = lade(pfad, VORSCHAU)
         mini = bild.copy()
         mini.thumbnail((112, 112))
-        return bild, analysiere(bild), zu_qimage(mini)
+        return bild, finde_motiv(bild), zu_qimage(mini)
 
     def _geladen(self, foto, wert, fehler):
         if foto not in self.fotos:
@@ -352,7 +375,7 @@ class Fenster(QMainWindow):
                 QMessageBox.warning(self, "Passepartout",
                                     f"{foto.pfad.name} konnte nicht geöffnet werden.")
         else:
-            foto.bild, foto.analyse, mini = wert
+            foto.bild, foto.motiv, mini = wert
             icon = QIcon(QPixmap.fromImage(mini))
             icon.addPixmap(QPixmap.fromImage(mini), QIcon.Mode.Selected)  # ohne blaue Tönung
             self.liste.item(zeile).setIcon(icon)
@@ -378,8 +401,8 @@ class Fenster(QMainWindow):
     def _knoepfe(self):
         frei = self.export_offen == 0
         foto = self.aktuell()
-        self.einzeln.setEnabled(frei and bool(foto and foto.analyse))
-        self.sammel.setEnabled(frei and bool(self.fotos) and all(f.analyse for f in self.fotos))
+        self.einzeln.setEnabled(frei and bool(foto and foto.motiv))
+        self.sammel.setEnabled(frei and bool(self.fotos) and all(f.motiv for f in self.fotos))
         n = len(self.fotos)
         self.sammel.setText(f"Alle {n} Fotos speichern" if n > 1 else "Foto speichern")
         self.einzeln.setVisible(n > 1)
@@ -393,15 +416,30 @@ class Fenster(QMainWindow):
         if not foto:
             self.flaeche.zeige(None)
             return
-        self.stilknopf[foto.ein.stil].setChecked(True)
-        self.formatknopf[foto.ein.format].setChecked(True)
-        for regler, wert in ((self.staerke, foto.ein.staerke), (self.breite, foto.ein.breite)):
+        ein = foto.ein
+        self.kachel[ein.ausschnitt].setChecked(True)
+        self.formatknopf[ein.format].setChecked(True)
+        self.stil.setCurrentIndex(self.stil.findData(ein.stil))
+        self.rahmenbreite.setVisible(ein.stil != "ohne")
+        for regler, wert in ((self.naehe, ein.naehe), (self.staerke, ein.staerke),
+                             (self.breite, ein.breite)):
             regler.setValue(wert)
         self.flaeche.zeige(None, "Foto wird geladen …")
         self._knoepfe()
-        if foto.analyse:
+        if foto.motiv:
             self._rechne_vorschau()
             self._rechne_kacheln()
+
+    def _waehle_ausschnitt(self, nr: int):
+        if nr == GANZES_FOTO:  # das ganze Foto hat immer sein eigenes Format
+            self.formatknopf["Original"].setChecked(True)
+            self._aendere(ausschnitt=nr, format="Original")
+        else:
+            self._aendere(ausschnitt=nr)
+
+    def _waehle_format(self, name: str):
+        self.kachel[0].setChecked(True)
+        self._aendere(format=name, ausschnitt=0)
 
     def _aendere(self, **werte):
         foto = self.aktuell()
@@ -410,9 +448,13 @@ class Fenster(QMainWindow):
         neu = replace(foto.ein, **werte)
         if neu == foto.ein:
             return
+        if "naehe" in werte and neu.ausschnitt != 0:
+            neu = replace(neu, ausschnitt=0)
+            self.kachel[0].setChecked(True)
         foto.ein = neu
+        self.rahmenbreite.setVisible(neu.stil != "ohne")
         self.timer.start()
-        if "stil" not in werte:
+        if werte.keys() & {"format", "naehe", "staerke"}:
             self.kacheltimer.start()
 
     def _fuer_alle(self):
@@ -424,40 +466,46 @@ class Fenster(QMainWindow):
 
     def _rechne_vorschau(self):
         foto = self.aktuell()
-        if not foto or not foto.analyse:
+        if not foto or not foto.motiv:
             return
         self.stand += 1
-        stand, bild, an, ein = self.stand, foto.bild, foto.analyse, foto.ein
+        stand, bild, motiv, ein = self.stand, foto.bild, foto.motiv, foto.ein
 
         def zeige(wert, fehler):
             if stand == self.stand and wert:
                 self.ergebnis = wert
                 if not self.original.isDown():
                     self.flaeche.zeige(wert)
-        self.arbeiter.starte(lambda: zu_qimage(verarbeite(bild, an, ein)), zeige)
+        self.arbeiter.starte(lambda: zu_qimage(verarbeite(bild, motiv, ein)), zeige)
 
     def _rechne_kacheln(self):
         foto = self.aktuell()
-        if not foto or not foto.analyse:
+        if not foto or not foto.motiv:
             return
-        bild, an, ein = foto.bild, foto.analyse, foto.ein
+        bild, motiv = foto.bild, foto.motiv
+        ein = replace(foto.ein, stil="ohne")
 
         def rechne():
             klein = bild.copy()
             klein.thumbnail((KACHEL, KACHEL))
-            return {s: zu_qimage(verarbeite(klein, an, replace(ein, stil=s))) for s in STILE}
+            return {n: zu_qimage(verarbeite(klein, motiv, replace(ein, ausschnitt=n)))
+                    for n in self.kachel}
 
         def zeige(wert, fehler):
             if foto is self.aktuell() and wert:
-                for s, q in wert.items():
-                    self.stilknopf[s].setIcon(QIcon(QPixmap.fromImage(q)))
-                self.stilknopf["auto"].setToolTip(f"Gewählt: {STILE[waehle_stil(an)]}")
+                for n, q in wert.items():
+                    self.kachel[n].setIcon(QIcon(QPixmap.fromImage(q)))
         self.arbeiter.starte(rechne, zeige)
 
     def _zeige_original(self):
         foto = self.aktuell()
-        if foto and foto.bild:
-            self.flaeche.zeige(zu_qimage(foto.bild))
+        if foto and foto.motiv:
+            # Ganzes Foto; was wegfällt, ist abgedunkelt.
+            kasten = waehle_ausschnitt(foto.motiv, foto.ein)
+            bild = foto.bild.point(lambda x: x * 0.35)
+            bild.paste(schneide(foto.bild, kasten),
+                       (round(kasten[0] * bild.width), round(kasten[1] * bild.height)))
+            self.flaeche.zeige(zu_qimage(bild))
 
     def _zeige_ergebnis(self):
         if self.ergebnis:
@@ -469,7 +517,7 @@ class Fenster(QMainWindow):
         if self.export_offen or not foto:
             return
         fotos = list(self.fotos) if alle and len(self.fotos) > 1 else [foto]
-        if not all(f.analyse for f in fotos):
+        if not all(f.motiv for f in fotos):
             return
         start = Path(self.config.value("ziel", "") or fotos[0].pfad.parent)
         if len(fotos) == 1:
@@ -491,7 +539,7 @@ class Fenster(QMainWindow):
         self.config.setValue("ziel", str(ordner))
         self.zielordner = ordner
         self.export_offen = len(fotos)
-        auftraege = [(f.pfad, f.analyse, f.ein) for f in fotos]
+        auftraege = [(f.pfad, f.bild, f.motiv, f.ein) for f in fotos]
         fehler: list[str] = []
         self.balken.setRange(0, len(fotos))
         self.balken.setValue(0)
@@ -500,9 +548,9 @@ class Fenster(QMainWindow):
         self._knoepfe()
 
         def naechstes():
-            pfad, an, ein = auftraege.pop(0)
+            pfad, bild, motiv, ein = auftraege.pop(0)
             z = ziel or freier_pfad(ordner, pfad.stem, ".jpg")
-            self.arbeiter.starte(lambda: exportiere(pfad, an, ein, z),
+            self.arbeiter.starte(lambda: exportiere(pfad, bild, motiv, ein, z),
                                  lambda w, f: fertig(pfad, f))
 
         def fertig(pfad, f):

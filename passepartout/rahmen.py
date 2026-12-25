@@ -1,4 +1,4 @@
-"""Rahmenstile. Das Foto wird nie beschnitten, nur die Fläche darum wächst."""
+"""Optionale Bilderrahmen. Der Ausschnitt bleibt ganz, nur die Fläche darum wächst."""
 from __future__ import annotations
 
 import colorsys
@@ -7,9 +7,11 @@ from dataclasses import dataclass
 import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
 
-from .bild import Analyse, optimiere
+from .ausschnitt import FORMATE, GANZ, Kasten, Motiv, schneide, vorschlaege
+from .bild import Analyse, analysiere, optimiere
 
 STILE = {
+    "ohne": "Ohne Rahmen",
     "auto": "Automatisch",
     "galerie": "Galerie",
     "holz": "Holz",
@@ -19,17 +21,16 @@ STILE = {
     "polaroid": "Sofortbild",
     "verlauf": "Verlauf",
     "unschaerfe": "Unschärfe",
-    "ohne": "Ohne Rahmen",
 }
-FORMATE: dict[str, float | None] = {
-    "Original": None, "1:1": 1.0, "4:5": 4 / 5, "9:16": 9 / 16, "3:2": 3 / 2, "16:9": 16 / 9,
-}
+GANZES_FOTO = -1
 
 
 @dataclass(frozen=True)
 class Einstellungen:
-    stil: str = "auto"
-    format: str = "Original"
+    ausschnitt: int = 0  # Nummer des Vorschlags oder GANZES_FOTO
+    format: str = "Automatisch"
+    naehe: int = 50  # Prozent; höher schneidet enger
+    stil: str = "ohne"
     staerke: int = 60  # Prozent
     breite: int = 50  # Prozent
 
@@ -174,12 +175,7 @@ def rahme(foto: Image.Image, an: Analyse, ein: Einstellungen) -> Image.Image:
     rand = max(2, round(mass * (0.03 + 0.17 * ein.breite / 100)))
 
     if stil == "ohne":
-        if FORMATE[ein.format] is None:
-            return foto
-        groesse, pos = _flaeche(foto, 0, ein.format)
-        grund = Image.new("RGB", groesse, (250, 249, 247))
-        grund.paste(foto, pos)
-        return grund
+        return foto
 
     if stil in ("galerie", "holz"):
         leiste = max(3, round(mass * (0.034 if stil == "holz" else 0.02)))
@@ -245,5 +241,20 @@ def rahme(foto: Image.Image, an: Analyse, ein: Einstellungen) -> Image.Image:
     return grund
 
 
-def verarbeite(foto: Image.Image, an: Analyse, ein: Einstellungen) -> Image.Image:
-    return rahme(optimiere(foto, an, ein.staerke / 100), an, ein)
+def waehle_ausschnitt(motiv: Motiv, ein: Einstellungen) -> Kasten:
+    if ein.ausschnitt == GANZES_FOTO:
+        return GANZ
+    auswahl = vorschlaege(motiv, ein.format, ein.naehe / 100)
+    return auswahl[min(ein.ausschnitt, len(auswahl) - 1)]
+
+
+def verarbeite(foto: Image.Image, motiv: Motiv, ein: Einstellungen,
+               vorschau: Image.Image | None = None) -> Image.Image:
+    """Schneidet zu, optimiert den Ausschnitt und rahmt ihn auf Wunsch.
+
+    Mit vorschau wird diese statt des Fotos ausgemessen: So gleicht der Export der Vorschau.
+    """
+    kasten = waehle_ausschnitt(motiv, ein)
+    teil = schneide(foto, kasten)
+    an = analysiere(schneide(vorschau, kasten) if vorschau else teil)
+    return rahme(optimiere(teil, an, ein.staerke / 100), an, ein)
